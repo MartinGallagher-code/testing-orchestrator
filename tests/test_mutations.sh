@@ -58,6 +58,16 @@ helper_mutant() {
     export TX_TEST_HELPER="$TEST_TMPDIR/mutant/test_helper.bash"
 }
 
+# runner_mutant OLD NEW -- and for run_tests.sh: $TEST_TMPDIR/mutant/tests/
+# run_tests.sh, beside a link to the real testing_orchestrator/ so that it
+# finds tx.py, which test_harness.sh runs while TX_TEST_RUNNER names it.
+runner_mutant() {
+    mutate "$REPO_ROOT/tests/run_tests.sh" \
+        "$TEST_TMPDIR/mutant/tests/run_tests.sh" "$1" "$2" || return 1
+    ln -s "$REPO_ROOT/testing_orchestrator" "$TEST_TMPDIR/mutant/testing_orchestrator"
+    export TX_TEST_RUNNER="$TEST_TMPDIR/mutant/tests/run_tests.sh"
+}
+
 # Some reverted fixes are the old code, which called pgrep and pkill. An
 # image with no procps (CI's python:3.6-slim) would make those calls
 # no-ops and hide the very bug, so stand them in from /proc there.
@@ -628,6 +638,27 @@ m_a_timeout_is_not_flagged() {
         "a test ignoring TERM is killed"
 }
 
+m_a_part_is_counted_from_zero() {
+    # One part runs a test another also runs, and some test none does.
+    helper_mutant '% _TX_SHARD_N + 1 ))' '% _TX_SHARD_N ))' || return 1
+    caught test_harness.sh "the parts run each test once"
+}
+
+m_a_part_reaches_into_a_test() {
+    # The part left in the environment: a mutation check run inside part 2
+    # would run only part 2 of the test it names, and maybe none of it.
+    helper_mutant 'unset TX_TEST_SHARD
+' '' || return 1
+    caught test_harness.sh "a part does not reach into a test"
+}
+
+m_jobs_pass_a_failing_part() {
+    # A -j run that adds up the counts but not the failures.
+    runner_mutant '            [ "$r" -eq 0 ] || rc=1
+' '' || return 1
+    caught test_harness.sh "-j shows a failure whole"
+}
+
 echo "mutations"
 run_test "stop waiting on any agent is caught"  m_stop_waits_on_any_agent
 run_test "trusting a live pid is caught"        m_a_live_pid_is_trusted
@@ -683,4 +714,7 @@ run_test "a lease read as an option is caught" m_a_lease_read_as_an_option
 run_test "a function defined twice is caught"  m_a_function_defined_twice
 run_test "the old watchdog is caught"           m_the_watchdog_leaves_its_sleep
 run_test "an unflagged timeout is caught"       m_a_timeout_is_not_flagged
+run_test "a part counted from 0 is caught"      m_a_part_is_counted_from_zero
+run_test "a part reaching a test is caught"     m_a_part_reaches_into_a_test
+run_test "-j passing a failure is caught"       m_jobs_pass_a_failing_part
 report_tests

@@ -9,6 +9,42 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.5] - 2026-11-30
+
+The test suite finishes in minutes instead of over an hour (TX-012). Tests
+and CI only: `tx` itself is unchanged. (2.0.4 is left to TX-007's open pull
+request, which took it first.)
+
+### Fixed
+
+- **A finished test no longer leaves its time limit running.** `run_test`'s
+  watchdog was a subshell running `sleep 60`; stopping it at the end of the
+  test killed the subshell but not the `sleep`, which held the test file's
+  output open for the rest of the minute. Everything that reads a file's
+  output through a pipe waited for it: `run_tests.sh` a minute per file, and
+  `test_mutations.sh` a minute per check, however quick the test inside it.
+  The watchdog now stops and reaps its `sleep`, including when it is told
+  to stop while the `sleep` is still starting, and its own output goes
+  nowhere. A test that hangs is still stopped at its limit and reported as
+  timed out. `tests/test_harness.sh` tests the harness itself, and
+  `test_mutations.sh` puts the old watchdog back and checks that it is
+  caught.
+
+### Added
+
+- **`run_tests.sh --shard I/N`** runs one part of N: every file, but only
+  the Ith of every N tests in it, so the N parts between them run each test
+  exactly once. CI runs the suite as three parts, each a job of its own, on
+  every Python version and under 3.6.
+- **`run_tests.sh -j N`** runs all N parts at once on one machine and
+  reports file by file, as one run does. Each part has a pid namespace of
+  its own (`unshare`, on Linux as root, as in a cloud session), because the
+  old code the mutation checks put back kills every tx agent on the machine
+  by name, which would be the other parts' too. Where `unshare` is not
+  available, `-j` stops and says so.
+- **CI's suite jobs have a time limit** (`timeout-minutes: 20`), so a hung
+  run frees its runner instead of holding it, as one did for 97 minutes.
+
 ## [2.0.3] - 2026-11-30
 
 Seven rough edges in `tx export`, the command line and the test suite,

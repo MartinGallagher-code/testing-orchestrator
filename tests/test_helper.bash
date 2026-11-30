@@ -318,11 +318,37 @@ FAILED_TESTS=()
 # few seconds, so 60 only ever fires on a genuine hang.
 : "${TX_TEST_TIMEOUT:=60}"
 
+# TX_TEST_SHARD=I/N runs the Ith of every N tests in this file, counting
+# each run_test in the order the file calls it: how run_tests.sh --shard and
+# -j split the suite into N parts with every test in exactly one (TX-012).
+# It is read once and taken out of the environment, so a test that runs
+# another test file inside itself -- every mutation check does -- runs the
+# tests it names whichever part it is in.
+_TX_SHARD_I=1 _TX_SHARD_N=1
+if [ -n "${TX_TEST_SHARD:-}" ]; then
+    _shard_re='^[1-9][0-9]*/[1-9][0-9]*$'
+    if [[ $TX_TEST_SHARD =~ $_shard_re ]]; then
+        _TX_SHARD_I="${TX_TEST_SHARD%/*}" _TX_SHARD_N="${TX_TEST_SHARD#*/}"
+    else
+        _TX_SHARD_I=0
+    fi
+    if [ "$_TX_SHARD_I" -lt 1 ] || [ "$_TX_SHARD_I" -gt "$_TX_SHARD_N" ]; then
+        echo "TX_TEST_SHARD=$TX_TEST_SHARD: want I/N, with I from 1 to N" >&2
+        exit 2
+    fi
+fi
+unset TX_TEST_SHARD
+_TX_TEST_SEQ=0
+
 # run_test LABEL FUNC -- LABEL is what the report prints, FUNC is what
 # runs. Two arguments rather than one so the report reads as sentences
 # about the tool instead of a list of python-ish identifiers.
 run_test() {
     local label="$1" name="$2"; shift 2
+    _TX_TEST_SEQ=$((_TX_TEST_SEQ + 1))
+    if [ $(( (_TX_TEST_SEQ - 1) % _TX_SHARD_N + 1 )) -ne "$_TX_SHARD_I" ]; then
+        return 0
+    fi
     # TX_TEST_ONLY="label|label" runs just those -- how the mutation checks
     # (test_mutations.sh) run one test against a copy of tx with a fix
     # reverted, without the rest of its file.

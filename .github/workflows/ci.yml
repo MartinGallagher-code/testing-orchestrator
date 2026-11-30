@@ -13,6 +13,14 @@ jobs:
     # 3.9 runs on the last image that has it rather than dropping out.
     runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
 
+    # The suite runs in three parts, each a job on a runner of its own
+    # (TX-012): `run_tests.sh --shard I/3` runs every file but only the Ith
+    # of every three tests in it, so between them the parts run each test
+    # exactly once. One part takes a few minutes; the whole suite in one job
+    # took over an hour. The limit frees the runner if a part ever hangs,
+    # where one was once held for 97 minutes.
+    timeout-minutes: 20
+
     strategy:
       fail-fast: false
       matrix:
@@ -21,8 +29,9 @@ jobs:
         # bottom of the range runs in a container in the python-floor job
         # below; vermin covers 3.7/3.8 statically.
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        part: [1, 2, 3]
 
-    name: test (python ${{ matrix.python-version }})
+    name: test (python ${{ matrix.python-version }}, part ${{ matrix.part }} of 3)
 
     steps:
       - name: Check out repository
@@ -36,12 +45,19 @@ jobs:
       # The suite runs the real agent against a fake fleet -- shims that
       # execute the "remote" commands in a sandbox per host -- so it needs
       # nothing installed beyond bash, tar and python.
-      - name: Run the test suite
-        run: ./tests/run_tests.sh
+      - name: Run the test suite, part ${{ matrix.part }} of 3
+        run: ./tests/run_tests.sh --shard ${{ matrix.part }}/3
 
   python-floor:
-    name: Python 3.6 compatibility
+    name: Python 3.6 compatibility (part ${{ matrix.part }} of 3)
     runs-on: ubuntu-latest
+    # In three parts, as the test job is, and for the same reason.
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
 
     steps:
       - name: Check out repository
@@ -55,7 +71,9 @@ jobs:
       # Catches stdlib APIs newer than the floor, which a syntax-only
       # compile check cannot see. The agent runs on whatever python3 the
       # fleet has, so this floor is load-bearing.
+      # Once is enough: the scan does not depend on the part.
       - name: Scan for post-3.6 syntax and stdlib APIs
+        if: matrix.part == 1
         run: |
           python -m pip install --upgrade vermin
           ./tests/check_python_compat.sh
@@ -74,10 +92,10 @@ jobs:
       # and already there. procps is not required either; tx's pgrep
       # paths are fallbacks for when a pid file is missing, and the suite
       # passes with pgrep and pkill absent.
-      - name: Run the suite under real Python 3.6
+      - name: Run the suite under real Python 3.6, part ${{ matrix.part }} of 3
         run: |
           docker run --rm -v "$PWD:/w" -w /w python:3.6-slim \
-            bash -euxc './tests/check_python_compat.sh && ./tests/run_tests.sh'
+            bash -euxc './tests/check_python_compat.sh && ./tests/run_tests.sh --shard ${{ matrix.part }}/3'
 
   docs:
     name: docs build

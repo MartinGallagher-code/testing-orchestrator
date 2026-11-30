@@ -60,14 +60,27 @@ that is never published is fine; a change with no number is not.
 
 ```bash
 bash tests/check_version.sh origin/main  # bumped everywhere, and past main's
-./tests/run_tests.sh                     # the whole suite, against a fake fleet
+./tests/run_tests.sh -j 4                # the whole suite, as four parts at once
 ./tests/check_python_compat.sh           # byte-compiles under this python3
 ```
 
 The suite runs the real agent against a fake fleet (ssh and scp shims that
 run each "remote" command in a sandbox per host), so it needs no network and
-no second machine. CI (`.github/workflows/ci.yml`) also runs these; run the
-ones you can before pushing:
+no second machine.
+
+- `-j N` runs the suite as N parts at once, each in a pid namespace of its
+  own, and reports file by file as one run does. The namespace needs
+  `unshare` (Linux, as root: a cloud session has it); without it, `-j` stops
+  and says so, and `./tests/run_tests.sh` alone runs the suite as one part.
+- `--shard I/N` runs one part: every file, but only the Ith of every N tests
+  in it. CI runs three parts as separate jobs.
+- Each test has a time limit, `TX_TEST_TIMEOUT` seconds (60; 0 turns it
+  off). A test that hangs is stopped there and reported as timed out.
+- `tests/test_harness.sh` tests the harness itself: the time limit, the
+  parts and `-j`.
+
+CI (`.github/workflows/ci.yml`) also runs these; run the ones you can before
+pushing:
 
 ```bash
 vermin --eval-annotations --violations --target=3.6- testing_orchestrator/*.py
@@ -78,7 +91,7 @@ python -m build && python -m twine check dist/*
 ```
 
 CI runs the suite on Python 3.9 to 3.13 and under a real 3.6 in a container,
-and the version job above. Add or update tests for any behaviour you change;
+each in three parts, and the version job above. Add or update tests for any behaviour you change;
 a new test file is `tests/test_*.sh`, which `run_tests.sh` finds by itself.
 
 ## Every task is a ticket
