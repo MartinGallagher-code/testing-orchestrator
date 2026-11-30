@@ -66,7 +66,8 @@ bash tests/check_version.sh origin/main  # bumped everywhere, and past main's
 
 The suite runs the real agent against a fake fleet (ssh and scp shims that
 run each "remote" command in a sandbox per host), so it needs no network and
-no second machine.
+no second machine. With `-j 4` it takes about 6 minutes in a cloud session;
+as one part, about 20. (Before TX-012 it took well over an hour.)
 
 - `-j N` runs the suite as N parts at once, each in a pid namespace of its
   own, and reports file by file as one run does. The namespace needs

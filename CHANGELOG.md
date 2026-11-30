@@ -47,6 +47,16 @@ request, which took it first.)
 - **CI's suite jobs have a time limit** (`timeout-minutes: 20`), so a hung
   run frees its runner instead of holding it, as one did for 97 minutes.
 
+### Timings
+
+- **CI:** each suite job took 4,490 to 4,540 s (about 75 minutes) on main
+  at 2.0.2. Each of the 18 parts now takes 355 to 428 s (under 7.5
+  minutes), all running at once.
+- **A cloud session (4 CPUs, Python 3.13):** the whole suite with `-j 4`
+  takes 349 s. As one part, the watchdog fix alone brought it to 1,199 s
+  (20 minutes). `test_cli.sh` went from 62 s to 2 s, and each mutation check
+  from at least a minute to as long as its own test.
+
 ## [2.0.3] - 2026-11-30
 
 Seven rough edges in `tx export`, the command line and the test suite,
