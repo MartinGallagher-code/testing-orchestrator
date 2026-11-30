@@ -392,9 +392,18 @@ run_test() {
         # a trap that only killed "$s" missed it there in about two quick
         # tests of every five on a four-CPU machine. So the trap also sets
         # `stop`, and nap checks it once the pid is known.
+        #
+        # And a TERM can be lost altogether: bash 5.1 (python:3.6-slim's)
+        # now and then lets one that lands while this subshell is starting
+        # go by, running no trap and ending nothing, about one quick test in
+        # four (it was never seen on bash 5.2). So the watchdog looks for the
+        # test a fifth of a second in, and after every second of the limit:
+        # once the test has gone, so does the watchdog. A TERM is only lost
+        # at the start, so a lost one costs a fifth of a second, not the
+        # limit.
         local flag="$TEST_TMPDIR/.timed_out"
         (
-            s="" stop=0
+            s="" stop=0 left="$limit"
             trap 'stop=1; [ -z "$s" ] || kill "$s" 2>/dev/null' TERM
             nap() {
                 sleep "$1" & s=$!
@@ -404,8 +413,13 @@ run_test() {
                 s=""
                 [ "$stop" -eq 0 ] || exit 0
             }
-            nap "$limit"
+            nap 0.2
             kill -0 "$pid" 2>/dev/null || exit 0
+            while [ "$left" -gt 0 ]; do
+                nap 1
+                kill -0 "$pid" 2>/dev/null || exit 0
+                left=$((left - 1))
+            done
             : > "$flag"
             kill -TERM "$pid" 2>/dev/null
             nap 2

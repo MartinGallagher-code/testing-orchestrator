@@ -25,8 +25,10 @@ request, which took it first.)
   `test_mutations.sh` a minute per check, however quick the test inside it.
   The watchdog now stops and reaps its `sleep`, including when it is told
   to stop while the `sleep` is still starting, and its own output goes
-  nowhere. A test that hangs is still stopped at its limit and reported as
-  timed out. `tests/test_harness.sh` tests the harness itself, and
+  nowhere. It also checks for the test itself a fifth of a second in and
+  then every second, because bash 5.1 (the Python 3.6 image's) sometimes
+  loses the signal that stops it. A test that hangs is still stopped at its
+  limit and reported as timed out. `tests/test_harness.sh` tests the harness itself, and
   `test_mutations.sh` puts the old watchdog back and checks that it is
   caught.
 

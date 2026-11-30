@@ -59,18 +59,18 @@ passes() {
     printf '%s\n' "$1" | sed -n 's/^    PASS  //p' | sort
 }
 
-# sleep_shim LIMIT -- $TEST_TMPDIR/shim/sleep, a `sleep` that becomes the
-# real one, pid and all, after adding its pid to $TEST_TMPDIR/sleeps when it
-# was asked for LIMIT seconds -- the watchdog's sleep, not the test's own --
-# so a test can tell whether a sleep the watchdog started is still alive.
-# Put the directory on PATH for the one command that should use it.
+# sleep_shim -- $TEST_TMPDIR/shim/sleep, a `sleep` that adds its pid to
+# $TEST_TMPDIR/sleeps and then becomes the real one, pid and all, so a test
+# can tell whether any sleep started during a run is still alive. (A test's
+# own sleeps end with it; any still running are the watchdog's.) Put the
+# directory on PATH for the one command that should use it.
 sleep_shim() {
     local real
     real="$(command -v sleep)"
     mkdir -p "$TEST_TMPDIR/shim"
     {
         printf '#!/usr/bin/env bash\n'
-        printf '[ "${1:-}" != %q ] || echo "$$" >> %q\n' "$1" "$TEST_TMPDIR/sleeps"
+        printf 'echo "$$" >> %q\n' "$TEST_TMPDIR/sleeps"
         printf 'exec %q "$@"\n' "$real"
     } > "$TEST_TMPDIR/shim/sleep"
     chmod +x "$TEST_TMPDIR/shim/sleep"
@@ -120,28 +120,31 @@ still_alive() {
 # The file's output goes to a file here, so nothing waits on it.
 t_a_finished_test_leaves_no_sleep_running() {
     local f alive
-    sleep_shim 12
+    sleep_shim
     f="$(inner_file "${QUICK[@]}")"
     PATH="$TEST_TMPDIR/shim:$PATH" TX_TEST_TIMEOUT=12 \
         bash "$f" > "$TEST_TMPDIR/inner.out" 2>&1
     assert_status 0 "$?" "the quick file passes"
-    assert_file_exists "$TEST_TMPDIR/sleeps" "the watchdog started a sleep"
     alive="$(still_alive)"
     [ -z "$alive" ] || fail "a sleep the watchdog started outlived its test:$alive"
 }
 
-# The same for tests that end at once. Their watchdog is told to stop
-# while it is still starting its sleep, before it knows the sleep's pid; a
-# watchdog that only killed the pid it knew left a sleep behind for about
-# four tests in ten here, so fifty of them all but always show it.
+# The same for tests that end at once, and they end in seconds between
+# them. Their watchdog is told to stop while it is still starting: a
+# watchdog that only killed the sleep whose pid it knew left one behind for
+# about two tests in five on a four-CPU machine, and under bash 5.1 the
+# TERM itself is now and then lost, which once cost the whole limit.
 t_tests_that_end_at_once_leave_no_sleep() {
-    local f alive
-    sleep_shim 12
+    local f alive start took
+    sleep_shim
     f="$(inner_file 'instant() { :; }' \
                     'for i in $(seq 50); do run_test "instant $i" instant; done')"
+    start=$SECONDS
     PATH="$TEST_TMPDIR/shim:$PATH" TX_TEST_TIMEOUT=12 \
         bash "$f" > "$TEST_TMPDIR/inner.out" 2>&1
     assert_status 0 "$?" "fifty instant tests pass"
+    took=$((SECONDS - start))
+    [ "$took" -lt 30 ] || fail "fifty instant tests took ${took}s: a watchdog waited out its 12s limit"
     alive="$(still_alive)"
     [ -z "$alive" ] || fail "sleeps the watchdog started outlived their tests:$alive"
 }

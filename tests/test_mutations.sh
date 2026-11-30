@@ -597,7 +597,7 @@ m_the_watchdog_leaves_its_sleep() {
     local now was
     IFS= read -r -d '' now <<'EOF' || true
         (
-            s="" stop=0
+            s="" stop=0 left="$limit"
             trap 'stop=1; [ -z "$s" ] || kill "$s" 2>/dev/null' TERM
             nap() {
                 sleep "$1" & s=$!
@@ -607,8 +607,13 @@ m_the_watchdog_leaves_its_sleep() {
                 s=""
                 [ "$stop" -eq 0 ] || exit 0
             }
-            nap "$limit"
+            nap 0.2
             kill -0 "$pid" 2>/dev/null || exit 0
+            while [ "$left" -gt 0 ]; do
+                nap 1
+                kill -0 "$pid" 2>/dev/null || exit 0
+                left=$((left - 1))
+            done
             : > "$flag"
             kill -TERM "$pid" 2>/dev/null
             nap 2
