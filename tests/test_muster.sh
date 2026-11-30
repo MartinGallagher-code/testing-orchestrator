@@ -708,6 +708,24 @@ t_muster_and_resume_do_not_go_together() {
     assert_contains "$RUN_OUT" "do not go together"
 }
 
+t_a_lease_muster_refuses_is_named_as_refused() {
+    # muster refusing the argument is not a pool it could not read or
+    # write, which is what tx used to say. muster's own words come first,
+    # then tx's line names the verb, the exit and what was left undone.
+    install_fake_ssh
+    install_fake_muster
+    pool="$(make_pool a b)"
+    plan="$(sweep_plan a b)"
+    run_tx run --plan "$plan" --muster "$pool" --batch 1 --lease=-5m \
+        --start-in 1 --no-skew-check -d results --quiet
+    assert_status 2 "$RUN_RC"
+    assert_contains "$RUN_OUT" "bad duration: -5m"
+    assert_contains "$RUN_OUT" "muster refused the take (exit 2; what it said is above): nothing was leased and nothing was run"
+    assert_not_contains "$RUN_OUT" "could not be read or written"
+    assert_eq "0" "$(find results -name 'pool~*~out~who' 2>/dev/null | wc -l | tr -d ' ')" \
+        "nothing ran"
+}
+
 t_a_lease_without_a_pool_is_refused() {
     run_tx run --lease 2h
     assert_status 2 "$RUN_RC"
@@ -736,4 +754,5 @@ run_test "an unreadable lease is muster's"    t_a_lease_tx_cannot_read_is_left_t
 run_test "muster needs a batch size"           t_muster_needs_a_batch_size
 run_test "muster and resume are exclusive"     t_muster_and_resume_do_not_go_together
 run_test "a lease without a pool is refused"   t_a_lease_without_a_pool_is_refused
+run_test "a lease muster refuses is named"     t_a_lease_muster_refuses_is_named_as_refused
 report_tests
