@@ -25,21 +25,47 @@
 : "${TX_TEST_TIMEOUT:=240}"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test_helper.bash"
 
-# mutant OLD NEW -- $TEST_TMPDIR/mutant/tx.py: tx.py with OLD, which must
-# occur exactly once, replaced by NEW.
-mutant() {
-    mkdir -p "$TEST_TMPDIR/mutant"
-    python3 - "$TX" "$TEST_TMPDIR/mutant/tx.py" "$1" "$2" <<'PY'
-import sys
+# mutate SRC DST OLD NEW -- DST: SRC with OLD, which must occur exactly
+# once, replaced by NEW.
+mutate() {
+    mkdir -p "$(dirname "$2")"
+    python3 - "$@" <<'PY'
+import os, sys
 src, dst, old, new = sys.argv[1:5]
 text = open(src).read()
 n = text.count(old)
 if n != 1:
-    sys.stderr.write("the mutation matches %d times in tx.py, not once: "
-                     "the code has moved, so move the mutation\n" % n)
+    sys.stderr.write("the mutation matches %d times in %s, not once: "
+                     "the code has moved, so move the mutation\n"
+                     % (n, os.path.basename(src)))
     sys.exit(3)
 open(dst, "w").write(text.replace(old, new))
 PY
+}
+
+# mutant OLD NEW -- $TEST_TMPDIR/mutant/tx.py: tx.py with OLD, which must
+# occur exactly once, replaced by NEW.
+mutant() {
+    mutate "$TX" "$TEST_TMPDIR/mutant/tx.py" "$1" "$2"
+}
+
+# helper_mutant OLD NEW -- the same for the test helper's run_test (TX-012):
+# $TEST_TMPDIR/mutant/test_helper.bash, which test_harness.sh's small test
+# files source in place of the real one while TX_TEST_HELPER names it.
+helper_mutant() {
+    mutate "$REPO_ROOT/tests/test_helper.bash" \
+        "$TEST_TMPDIR/mutant/test_helper.bash" "$1" "$2" || return 1
+    export TX_TEST_HELPER="$TEST_TMPDIR/mutant/test_helper.bash"
+}
+
+# runner_mutant OLD NEW -- and for run_tests.sh: $TEST_TMPDIR/mutant/tests/
+# run_tests.sh, beside a link to the real testing_orchestrator/ so that it
+# finds tx.py, which test_harness.sh runs while TX_TEST_RUNNER names it.
+runner_mutant() {
+    mutate "$REPO_ROOT/tests/run_tests.sh" \
+        "$TEST_TMPDIR/mutant/tests/run_tests.sh" "$1" "$2" || return 1
+    ln -s "$REPO_ROOT/testing_orchestrator" "$TEST_TMPDIR/mutant/testing_orchestrator"
+    export TX_TEST_RUNNER="$TEST_TMPDIR/mutant/tests/run_tests.sh"
 }
 
 # Some reverted fixes are the old code, which called pgrep and pkill. An
@@ -562,6 +588,82 @@ def _median(values):' || return 1
     caught test_cli.sh "no function is defined twice"
 }
 
+# ---- the harness's own watchdog (TX-012) ------------------------------------
+
+m_the_watchdog_leaves_its_sleep() {
+    # The watchdog as it was: stopping it killed the subshell and not the
+    # `sleep "$limit"` it was running, which went on holding the test
+    # file's output open for the whole limit.
+    local now was
+    IFS= read -r -d '' now <<'EOF' || true
+        (
+            s="" stop=0 left="$limit"
+            trap 'stop=1; [ -z "$s" ] || kill "$s" 2>/dev/null' TERM
+            nap() {
+                sleep "$1" & s=$!
+                [ "$stop" -eq 0 ] || kill "$s" 2>/dev/null
+                # A TERM cuts the first wait short; the second reaps.
+                wait "$s" || wait "$s"
+                s=""
+                [ "$stop" -eq 0 ] || exit 0
+            }
+            nap 0.2
+            kill -0 "$pid" 2>/dev/null || exit 0
+            while [ "$left" -gt 0 ]; do
+                nap 1
+                kill -0 "$pid" 2>/dev/null || exit 0
+                left=$((left - 1))
+            done
+            : > "$flag"
+            kill -TERM "$pid" 2>/dev/null
+            nap 2
+            kill -KILL "$pid" 2>/dev/null
+        ) > /dev/null 2>&1 &
+EOF
+    IFS= read -r -d '' was <<'EOF' || true
+        (
+            sleep "$limit"
+            kill -0 "$pid" 2>/dev/null || exit 0
+            : > "$flag"
+            kill -TERM "$pid" 2>/dev/null
+            sleep 2
+            kill -KILL "$pid" 2>/dev/null
+        ) &
+EOF
+    helper_mutant "$now" "$was" || return 1
+    caught test_harness.sh "a quick file through a pipe returns" \
+        "a finished test leaves no sleep"
+}
+
+m_a_timeout_is_not_flagged() {
+    # The test is still stopped, but the report no longer says it timed out.
+    helper_mutant '            : > "$flag"
+' '' || return 1
+    caught test_harness.sh "a hung test stops at its limit" \
+        "a test ignoring TERM is killed"
+}
+
+m_a_part_is_counted_from_zero() {
+    # One part runs a test another also runs, and some test none does.
+    helper_mutant '% _TX_SHARD_N + 1 ))' '% _TX_SHARD_N ))' || return 1
+    caught test_harness.sh "the parts run each test once"
+}
+
+m_a_part_reaches_into_a_test() {
+    # The part left in the environment: a mutation check run inside part 2
+    # would run only part 2 of the test it names, and maybe none of it.
+    helper_mutant 'unset TX_TEST_SHARD
+' '' || return 1
+    caught test_harness.sh "a part does not reach into a test"
+}
+
+m_jobs_pass_a_failing_part() {
+    # A -j run that adds up the counts but not the failures.
+    runner_mutant '            [ "$r" -eq 0 ] || rc=1
+' '' || return 1
+    caught test_harness.sh "-j shows a failure whole"
+}
+
 # ---- what --stop-on-fail counts as a failed wave (TX-007) -----------------
 
 m_waves_stop_only_on_their_own_steps() {
@@ -691,6 +793,11 @@ run_test "a silent cut-off is caught"          m_a_broken_pipe_partway_is_silent
 run_test "a take refused as unreadable caught" m_a_refused_take_is_an_unreadable_pool
 run_test "a lease read as an option is caught" m_a_lease_read_as_an_option
 run_test "a function defined twice is caught"  m_a_function_defined_twice
+run_test "the old watchdog is caught"           m_the_watchdog_leaves_its_sleep
+run_test "an unflagged timeout is caught"       m_a_timeout_is_not_flagged
+run_test "a part counted from 0 is caught"      m_a_part_is_counted_from_zero
+run_test "a part reaching a test is caught"     m_a_part_reaches_into_a_test
+run_test "-j passing a failure is caught"       m_jobs_pass_a_failing_part
 run_test "waves ignoring hosts is caught"       m_waves_stop_only_on_their_own_steps
 run_test "muster ignoring hosts is caught"      m_muster_stops_only_on_its_own_steps
 run_test "an uncounted failed job is caught"    m_a_failed_job_is_not_counted

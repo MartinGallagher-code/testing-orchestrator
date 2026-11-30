@@ -318,11 +318,37 @@ FAILED_TESTS=()
 # few seconds, so 60 only ever fires on a genuine hang.
 : "${TX_TEST_TIMEOUT:=60}"
 
+# TX_TEST_SHARD=I/N runs the Ith of every N tests in this file, counting
+# each run_test in the order the file calls it: how run_tests.sh --shard and
+# -j split the suite into N parts with every test in exactly one (TX-012).
+# It is read once and taken out of the environment, so a test that runs
+# another test file inside itself -- every mutation check does -- runs the
+# tests it names whichever part it is in.
+_TX_SHARD_I=1 _TX_SHARD_N=1
+if [ -n "${TX_TEST_SHARD:-}" ]; then
+    _shard_re='^[1-9][0-9]*/[1-9][0-9]*$'
+    if [[ $TX_TEST_SHARD =~ $_shard_re ]]; then
+        _TX_SHARD_I="${TX_TEST_SHARD%/*}" _TX_SHARD_N="${TX_TEST_SHARD#*/}"
+    else
+        _TX_SHARD_I=0
+    fi
+    if [ "$_TX_SHARD_I" -lt 1 ] || [ "$_TX_SHARD_I" -gt "$_TX_SHARD_N" ]; then
+        echo "TX_TEST_SHARD=$TX_TEST_SHARD: want I/N, with I from 1 to N" >&2
+        exit 2
+    fi
+fi
+unset TX_TEST_SHARD
+_TX_TEST_SEQ=0
+
 # run_test LABEL FUNC -- LABEL is what the report prints, FUNC is what
 # runs. Two arguments rather than one so the report reads as sentences
 # about the tool instead of a list of python-ish identifiers.
 run_test() {
     local label="$1" name="$2"; shift 2
+    _TX_TEST_SEQ=$((_TX_TEST_SEQ + 1))
+    if [ $(( (_TX_TEST_SEQ - 1) % _TX_SHARD_N + 1 )) -ne "$_TX_SHARD_I" ]; then
+        return 0
+    fi
     # TX_TEST_ONLY="label|label" runs just those -- how the mutation checks
     # (test_mutations.sh) run one test against a copy of tx with a fix
     # reverted, without the rest of its file.
@@ -350,15 +376,55 @@ run_test() {
         # Watchdog: give the test `limit` seconds, then TERM it, and KILL if
         # it will not go. A flag file -- not the exit status -- records that
         # the limit fired, since a test can exit non-zero on its own.
+        #
+        # Stopping it must stop its `sleep` too (TX-012). Killing a subshell
+        # does not kill the command it is running, so a plain `sleep
+        # "$limit"` outlived the test by the whole limit, holding the file's
+        # output open: anything reading a file through a pipe -- run_tests.sh
+        # and every mutation check use $(...) -- waited out a minute after
+        # the last test of every file. So each sleep runs in the background
+        # and is waited on, a TERM kills it and it is reaped before the
+        # watchdog exits, and the watchdog's own output goes nowhere, so a
+        # sleep that did outlive it would hold nothing.
+        #
+        # The TERM comes when the test ends, which for a quick test is
+        # often while the sleep is being started, before its pid is known:
+        # a trap that only killed "$s" missed it there in about two quick
+        # tests of every five on a four-CPU machine. So the trap also sets
+        # `stop`, and nap checks it once the pid is known.
+        #
+        # And a TERM can be lost altogether: bash 5.1 (python:3.6-slim's)
+        # now and then lets one that lands while this subshell is starting
+        # go by, running no trap and ending nothing, about one quick test in
+        # four (it was never seen on bash 5.2). So the watchdog looks for the
+        # test a fifth of a second in, and after every second of the limit:
+        # once the test has gone, so does the watchdog. A TERM is only lost
+        # at the start, so a lost one costs a fifth of a second, not the
+        # limit.
         local flag="$TEST_TMPDIR/.timed_out"
         (
-            sleep "$limit"
+            s="" stop=0 left="$limit"
+            trap 'stop=1; [ -z "$s" ] || kill "$s" 2>/dev/null' TERM
+            nap() {
+                sleep "$1" & s=$!
+                [ "$stop" -eq 0 ] || kill "$s" 2>/dev/null
+                # A TERM cuts the first wait short; the second reaps.
+                wait "$s" || wait "$s"
+                s=""
+                [ "$stop" -eq 0 ] || exit 0
+            }
+            nap 0.2
             kill -0 "$pid" 2>/dev/null || exit 0
+            while [ "$left" -gt 0 ]; do
+                nap 1
+                kill -0 "$pid" 2>/dev/null || exit 0
+                left=$((left - 1))
+            done
             : > "$flag"
             kill -TERM "$pid" 2>/dev/null
-            sleep 2
+            nap 2
             kill -KILL "$pid" 2>/dev/null
-        ) &
+        ) > /dev/null 2>&1 &
         local watch=$!
         wait "$pid" 2>/dev/null
         rc=$?
