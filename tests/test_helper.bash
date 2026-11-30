@@ -350,15 +350,41 @@ run_test() {
         # Watchdog: give the test `limit` seconds, then TERM it, and KILL if
         # it will not go. A flag file -- not the exit status -- records that
         # the limit fired, since a test can exit non-zero on its own.
+        #
+        # Stopping it must stop its `sleep` too (TX-012). Killing a subshell
+        # does not kill the command it is running, so a plain `sleep
+        # "$limit"` outlived the test by the whole limit, holding the file's
+        # output open: anything reading a file through a pipe -- run_tests.sh
+        # and every mutation check use $(...) -- waited out a minute after
+        # the last test of every file. So each sleep runs in the background
+        # and is waited on, a TERM kills it and it is reaped before the
+        # watchdog exits, and the watchdog's own output goes nowhere, so a
+        # sleep that did outlive it would hold nothing.
+        #
+        # The TERM comes when the test ends, which for a quick test is
+        # often while the sleep is being started, before its pid is known:
+        # a trap that only killed "$s" missed it there in about two quick
+        # tests of every five on a four-CPU machine. So the trap also sets
+        # `stop`, and nap checks it once the pid is known.
         local flag="$TEST_TMPDIR/.timed_out"
         (
-            sleep "$limit"
+            s="" stop=0
+            trap 'stop=1; [ -z "$s" ] || kill "$s" 2>/dev/null' TERM
+            nap() {
+                sleep "$1" & s=$!
+                [ "$stop" -eq 0 ] || kill "$s" 2>/dev/null
+                # A TERM cuts the first wait short; the second reaps.
+                wait "$s" || wait "$s"
+                s=""
+                [ "$stop" -eq 0 ] || exit 0
+            }
+            nap "$limit"
             kill -0 "$pid" 2>/dev/null || exit 0
             : > "$flag"
             kill -TERM "$pid" 2>/dev/null
-            sleep 2
+            nap 2
             kill -KILL "$pid" 2>/dev/null
-        ) &
+        ) > /dev/null 2>&1 &
         local watch=$!
         wait "$pid" 2>/dev/null
         rc=$?
