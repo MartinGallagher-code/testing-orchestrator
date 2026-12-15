@@ -964,6 +964,16 @@ Each is the default for the matching flag: `TX_PLAN`, `TX_SERVERS`,
 `TX_PYTHON`, and `TX_ALLOW_SHARED_REMOTE_DIR=1` for
 `--allow-shared-remote-dir`.
 
+## Contributing
+
+Contributions are welcome. So that they can be offered under both the
+GPL and commercial licences, each pull request needs its author's agreement
+to the
+[contributor licence agreement](https://github.com/MartinGallagher-code/testing-orchestrator/blob/main/CLA.md);
+you keep the copyright in your work.
+[CONTRIBUTING.md](https://github.com/MartinGallagher-code/testing-orchestrator/blob/main/CONTRIBUTING.md)
+says how.
+
 ---
 
 ## License
