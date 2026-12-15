@@ -9,6 +9,25 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.7] - 2026-12-15
+
+A contributor licence agreement (TX-013). Documentation only: `tx`
+itself is unchanged.
+
+### Added
+
+- **`CLA.md`, a contributor licence agreement.** Contributors keep their
+  copyright and license their work to the maintainer under any terms, so a
+  contribution can be offered under commercial licences as well as
+  GPL-3.0-or-later. It is shared_tools' `templates/CLA.md`, copied
+  unchanged (ST-042); only the owner, Claude and dependabot have
+  contributed so far.
+- **`CONTRIBUTING.md`** asks each contributor to agree to it and points
+  to the version rule and the checks, and
+  `.github/pull_request_template.md` carries the line that agrees. The
+  README has a "Contributing" section linking both, and the sdist ships
+  `CLA.md` and `CONTRIBUTING.md` (`MANIFEST.in`).
+
 ## [2.0.6] - 2026-11-30
 
 What `--stop-on-fail` counts as a failed wave (TX-007, found by TX-004's
