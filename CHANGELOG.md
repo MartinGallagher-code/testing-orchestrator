@@ -9,6 +9,17 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.8] - 2026-12-17
+
+The private board's link is out of `CLAUDE.md` (ST-049). Documentation
+only: `tx` itself is unchanged.
+
+### Changed
+
+- **`CLAUDE.md` no longer links the owner's ticket board.** The board is
+  private, and only public things are linked from this repository; the
+  line that linked it now says so instead.
+
 ## [2.0.7] - 2026-12-15
 
 A contributor licence agreement (TX-013). Documentation only: `tx`
